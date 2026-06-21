@@ -26,9 +26,9 @@ export default function InstantaneousForwardPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [minMaturity, setMinMaturity] = useState(0);
-  const [maxMaturity, setMaxMaturity] = useState(10);
+  const [maxMaturity, setMaxMaturity] = useState(40);
   const [tempMin, setTempMin] = useState(0);
-  const [tempMax, setTempMax] = useState(10);
+  const [tempMax, setTempMax] = useState(40);
 
   useEffect(() => {
     fetcher('/api/quick-dates')
@@ -49,7 +49,7 @@ export default function InstantaneousForwardPage() {
       setError(null);
       try {
         const resp: InstantaneousForwardResponse = await fetcher(
-          `/api/instantaneous-forward/${date}`,
+          `/api/instantaneous-forward/${date}?max_years=40&num_points=600`,
         );
         if (resp.error || !resp.data || resp.data.length === 0) {
           setError(resp.error ?? `${date} のデータが見つかりませんでした。`);
