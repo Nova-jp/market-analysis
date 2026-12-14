@@ -15,6 +15,15 @@ from core.db import ALLOWED_TABLES
 
 logger = logging.getLogger(__name__)
 
+# jgb.bond から表示用の銘柄名を作る（例: 第384回 利付国債(10年)）
+_BOND_NAME_SQL = (
+    "('第' || b.series || '回 ' || CASE b.kind "
+    "WHEN 'TB' THEN '国庫短期証券' "
+    "WHEN 'GX5Y' THEN 'クライメート・トランジション国債(5年)' "
+    "WHEN 'GX10Y' THEN 'クライメート・トランジション国債(10年)' "
+    "ELSE '利付国債(' || replace(b.kind, 'Y', '年') || ')' END)"
+)
+
 
 class AsyncDatabaseClient:
     """Web API 用データベースクライアント（SQLAlchemy 非同期版）"""
@@ -87,7 +96,7 @@ class AsyncDatabaseClient:
         order: str = 'desc',
         limit: int = 1000,
     ) -> Dict[str, Any]:
-        """市中残存額データ取得（bond_market_amount + bond_data JOIN）"""
+        """市中残存額データ取得（jgb.market_amount + jgb.bond）"""
         try:
             conditions = []
             query_params: Dict[str, Any] = {'limit': limit}
@@ -110,9 +119,10 @@ class AsyncDatabaseClient:
             order_clause = f'ORDER BY m.trade_date {direction}, m.bond_code ASC'
 
             sql = f"""
-                SELECT m.trade_date, m.bond_code, m.market_amount, b.bond_name, b.due_date
-                FROM bond_market_amount m
-                LEFT JOIN bond_data b ON m.trade_date = b.trade_date AND m.bond_code = b.bond_code
+                SELECT m.trade_date, m.bond_code, m.market_amount, m.outstanding, m.boj_holding,
+                       {_BOND_NAME_SQL} AS bond_name, b.maturity_date AS due_date
+                FROM jgb.market_amount m
+                JOIN jgb.bond b ON b.bond_code = m.bond_code
                 {where} {order_clause} LIMIT :limit
             """
             async with AsyncSessionLocal() as session:
@@ -129,21 +139,19 @@ class AsyncDatabaseClient:
             where_clause = ''
             query_params: Dict[str, Any] = {'limit': limit}
             if query:
-                where_clause = 'WHERE m.bond_code LIKE :query OR b.bond_name LIKE :query'
+                where_clause = f'WHERE m.bond_code LIKE :query OR {_BOND_NAME_SQL} LIKE :query'
                 query_params['query'] = f'%{query}%'
 
             sql = f"""
-                WITH latest_dates AS (
-                    SELECT bond_code, MAX(trade_date) as max_date FROM bond_market_amount GROUP BY bond_code
-                )
-                SELECT m.bond_code, m.trade_date as latest_trade_date, m.market_amount as latest_market_amount,
-                       b.bond_name, b.due_date
-                FROM bond_market_amount m
-                JOIN latest_dates ld ON m.bond_code = ld.bond_code AND m.trade_date = ld.max_date
-                LEFT JOIN bond_data b ON m.trade_date = b.trade_date AND m.bond_code = b.bond_code
+                SELECT DISTINCT ON (m.bond_code)
+                       m.bond_code, m.trade_date AS latest_trade_date, m.market_amount AS latest_market_amount,
+                       {_BOND_NAME_SQL} AS bond_name, b.maturity_date AS due_date
+                FROM jgb.market_amount m
+                JOIN jgb.bond b ON b.bond_code = m.bond_code
                 {where_clause}
-                ORDER BY b.due_date DESC, m.bond_code ASC LIMIT :limit
+                ORDER BY m.bond_code, m.trade_date DESC
             """
+            sql = f"SELECT * FROM ({sql}) x ORDER BY due_date DESC, bond_code ASC LIMIT :limit"
             async with AsyncSessionLocal() as session:
                 result = await session.execute(text(sql), query_params)
                 data = self._convert_types([dict(row._mapping) for row in result])

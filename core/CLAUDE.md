@@ -20,7 +20,6 @@ core/
 │   └── orm.py             # SQLAlchemy ORM モデル（テーブル定義）
 ├── calculations/
 │   ├── bond_math.py       # QuantLib 債券計算ヘルパー
-│   ├── market_amount.py   # 市中残存額計算
 │   └── pca.py             # PCA 主成分分析サービス
 └── utils/
     ├── date_utils.py      # 営業日・祝日判定
@@ -75,7 +74,7 @@ settings.environment         # "production" / "development"
 `sync_client.py` / `async_client.py` 共通のホワイトリスト。新テーブル追加時は両ファイルに追記し、`core/db/migrations/` に DDL を作成する。
 
 ```python
-{'bond_data', 'bond_market_amount', 'bond_auction',
+{'bond_data',
  'irs_data', 'ASW_data', 'economic_indicators',
  'boj_holdings', 'rate_predictions'}
 ```

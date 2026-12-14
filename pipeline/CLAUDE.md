@@ -12,13 +12,14 @@ pipeline/
 ├── fetchers/            # データ収集（外部ソース別）
 │   ├── jsda/            # 国債店頭売買高・利回り（JSDA）
 │   ├── jscc/            # IRS/OIS（JSCC/JPX）
-│   ├── mof/             # 財務省（入札結果・流動性供給）
+│   ├── mof/             # 財務省（対外証券投資）
 │   ├── boj/             # 日本銀行（保有状況）
 │   └── macro/           # マクロ経済指標（Yahoo Finance / FRED）
+├── jgb/                 # 国債の発行量（財務省の入札・流動性供給・新窓販 → スキーマ jgb、市中残存額）
 └── jobs/                # バッチジョブエントリーポイント
     ├── collect_bonds.py        # JSDA 複数日収集
     ├── collect_bond_single.py  # JSDA 単日収集
-    ├── collect_daily.py        # 日次一括収集
+    ├── update_jgb.py           # 国債の発行量（jgb）の日次更新
     ├── daily_irs.py            # IRS 日次
     ├── daily_macro.py          # マクロ指標日次
     └── ...
@@ -49,6 +50,11 @@ class XxxCollector:
 
 ---
 
+## 財務省サーバー保護
+
+- `pipeline/jgb/mof_client.py` の `MofClient` を必ず通す（アクセス間隔 15 秒以上、手元での一括取得は 30 秒）
+- 財務省の Excel が正。ページは Excel に未掲載の直近分と、Excel 更新時の突き合わせ（45日分）だけ読む
+
 ## 🚨 JSDA サーバー保護（詳細は scripts/CLAUDE.md）
 
 - アクセス間隔: **5 秒以上**（推奨 30 秒以上）
@@ -63,7 +69,7 @@ class XxxCollector:
 |--------|----------|---------------|
 | JSDA | 国債店頭売買高・利回りデータ | 毎日 17:30〜18:30 |
 | JSCC/JPX | IRS（金利スワップ）データ | 毎日 21:00 頃 |
-| MOF | 入札結果・流動性供給入札 | 入札日 |
+| MOF | 入札・流動性供給・新窓販（Excel は月1回、Excel 未掲載分は入札結果ページ） | 毎日（夕方ジョブ） |
 | BOJ | 国債保有状況 | 月次 |
 | Yahoo Finance | 株価・為替（USD/JPY 等） | 日次 |
 | FRED | 米国経済統計（FFR 等） | 日次 |

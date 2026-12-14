@@ -29,7 +29,7 @@ async def get_market_amount(
                 detail="Invalid date format. Use YYYY-MM-DD"
             )
 
-        # 2. データベースクエリ (新テーブル bond_market_amount を参照)
+        # 2. データベースクエリ (jgb.market_amount)
         result = await db_manager.get_market_amount_data(trade_date=date, limit=10000)
 
         if not result["success"]:

@@ -1,19 +1,8 @@
 # MOF (財務省) データ収集モジュール
-# - 国債入札結果（通常発行、流動性供給、TDB）
-# - 入札カレンダー
+# - 対外及び対内証券売買契約等の状況
+#
+# 国債の入札・流動性供給・新窓販は pipeline/jgb（スキーマ jgb）で扱う。
 
-from .liquidity_supply_collector import LiquiditySupplyCollector
-from .tdb_collector import TDBCollector
-from .bond_auction_collector import BondAuctionCollector
-from .bond_auction_web_collector import BondAuctionWebCollector
-from .calendar_collector import AuctionCalendarCollector
-from .daily_auction_collector import DailyAuctionCollector
+from .international_transactions_collector import InternationalTransactionsCollector
 
-__all__ = [
-    'LiquiditySupplyCollector',
-    'TDBCollector',
-    'BondAuctionCollector',
-    'BondAuctionWebCollector',
-    'AuctionCalendarCollector',
-    'DailyAuctionCollector',
-]
+__all__ = ["InternationalTransactionsCollector"]

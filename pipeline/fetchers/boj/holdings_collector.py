@@ -65,8 +65,8 @@ class BOJHoldingsCollector:
         '6年債': '061',
         '物価連動債': '046',
         '変動利付債': '063',
-        '5年CT債': '055',
-        '10年CT債': '056',
+        '5年CT債': '057',  # JSDA・jgb と同じ
+        '10年CT債': '058',
     }
 
     def __init__(self, delay_seconds: float = 5.0):

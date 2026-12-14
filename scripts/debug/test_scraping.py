@@ -50,50 +50,5 @@ def test_boj():
     except Exception as e:
         print(f"BOJ Collector Error: {e}")
 
-def test_mof():
-    print("\n=== Testing MOF Auction Collector ===")
-    try:
-        from pipeline.fetchers.mof.bond_auction_web_collector import BondAuctionWebCollector
-        
-        collector = BondAuctionWebCollector()
-        
-        # 2024年12月のカレンダーから入札日を探す
-        year = 2024
-        month = 12
-        print(f"Fetching calendar for {year}-{month} to find auction dates...")
-        html = collector.fetch_calendar_page(year, month)
-        
-        if html:
-            # 1日から順に探す
-            found_date = None
-            for day in range(1, 20):
-                try:
-                    d = date(year, month, day)
-                    schedules = collector.extract_auction_schedule(html, d)
-                    if schedules:
-                        print(f"Found auction on {d}: {[s['bond_name'] for s in schedules]}")
-                        found_date = d
-                        # 最初の見つかった日でテスト終了
-                        break
-                except ValueError:
-                    continue # 日付が存在しない場合など
-            
-            if found_date:
-                print(f"Testing data collection for {found_date}...")
-                results = collector.collect_auction_data(found_date)
-                print(f"Collected {len(results)} results.")
-                for r in results:
-                    print("\n--- MOF Auction Full Result ---")
-                    import pprint
-                    pprint.pprint(r)
-            else:
-                print(f"No auction found in {year}-{month}.")
-        else:
-            print("Failed to fetch calendar.")
-
-    except Exception as e:
-        print(f"MOF Collector Error: {e}")
-
 if __name__ == "__main__":
     test_boj()
-    test_mof()

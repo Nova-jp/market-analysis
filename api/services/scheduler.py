@@ -11,7 +11,6 @@ import calendar
 from pipeline.fetchers.jsda.processor import BondDataProcessor
 from core.db.sync_client import DatabaseManager
 from pipeline.fetchers.boj.holdings_collector import BOJHoldingsCollector
-from pipeline.fetchers.mof.bond_auction_web_collector import BondAuctionWebCollector
 from api.services.jsda_volume import JSDAVolumeService
 import jpholiday
 
@@ -19,6 +18,27 @@ logger = logging.getLogger(__name__)
 
 # JST定義
 JST = timezone(timedelta(hours=9))
+
+
+KNOWN_JGB_CHECKS = {"tap_round_total", "boj_exceeds_outstanding"}
+
+
+def run_jgb_update() -> Dict[str, Any]:
+    """財務省のデータで jgb スキーマ（入札・流動性供給・新窓販・市中残存額）を更新する。"""
+    import psycopg2
+
+    from core.config import settings
+    from pipeline.jgb.mof_client import MofClient
+    from pipeline.jobs.update_jgb import run
+
+    try:
+        result = run(MofClient(interval=15.0), lambda: psycopg2.connect(settings.database_url))
+        # 流動性供給 第1〜12回（銘柄別なし）と古い10年債・2023年の日銀保有100%超は、毎回出る既知の項目
+        problems = sum(v for k, v in result["checks"].items() if k not in KNOWN_JGB_CHECKS)
+        return {"status": "warning" if problems else "success", "message": "Completed", "data": result}
+    except Exception as e:
+        logger.error(f"jgb update failed: {e}", exc_info=True)
+        return {"status": "warning", "message": f"Failed: {e}"}
 
 
 class SchedulerService:
@@ -31,7 +51,6 @@ class SchedulerService:
         self.processor = BondDataProcessor()
         self.db_manager = DatabaseManager()
         self.boj_collector = BOJHoldingsCollector(delay_seconds=2.0)
-        self.mof_collector = BondAuctionWebCollector()
         self.jsda_volume_service = JSDAVolumeService()
         self.date_validation_warning = None  # 日付検証の警告メッセージ
 
@@ -99,14 +118,6 @@ class SchedulerService:
                 "target_date": target_date_str
             }
 
-            # 2. MOF Collection
-            # Refactored to use the collector's built-in sync method
-            mof_success = self.mof_collector.sync_with_database()
-            results["details"]["mof"] = {
-                "status": "success" if mof_success else "warning", 
-                "message": "Completed" if mof_success else "Failed with error"
-            }
-
             # 3. BOJ Collection
             # Refactored to use the collector's built-in sync method
             boj_success = self.boj_collector.sync_with_database()
@@ -114,6 +125,9 @@ class SchedulerService:
                 "status": "success" if boj_success else "warning",
                 "message": "Completed" if boj_success else "Failed with error"
             }
+
+            # 3b. 国債の発行量（財務省 → jgb スキーマ）。市中残存額に日銀保有を使うので BOJ の後
+            results["details"]["mof"] = run_jgb_update()
 
             # 4. JSDA Volume Collection (Monthly Statistics - Polling)
             # Only run check around the 20th-26th of each month to save resources, 
@@ -157,26 +171,7 @@ class SchedulerService:
             results["details"]["daily_collection"] = {"status": "error", "message": str(e)}
             results["status"] = "partial_error"
 
-        # 2. 入札結果収集 (DailyAuctionCollector)
-        try:
-            logger.info("Step 2: Checking today's auctions...")
-            from pipeline.fetchers.mof import DailyAuctionCollector, AuctionCalendarCollector
-            today = date.today()
-            calendar_collector = AuctionCalendarCollector()
-            today_auctions = calendar_collector.get_auctions_for_date(today)
-            
-            if today_auctions:
-                logger.info(f"Today's auctions found ({len(today_auctions)}). Collecting results...")
-                auction_collector = DailyAuctionCollector()
-                auction_result = auction_collector.collect_for_date(today)
-                results["details"]["auction"] = {"status": "success", "data": auction_result}
-            else:
-                logger.info("No auctions scheduled for today. Skipping.")
-                results["details"]["auction"] = {"status": "skipped", "message": "No auctions today"}
-        except Exception as e:
-            logger.error(f"Auction collection failed: {e}")
-            results["details"]["auction"] = {"status": "error", "message": str(e)}
-            results["status"] = "partial_error"
+        # 2. 入札結果は Step 1 の run_jgb_update() で取り込み済み
 
         # 3. IRSデータ収集 (IRSSchedulerService)
         try:

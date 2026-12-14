@@ -14,7 +14,7 @@ router = APIRouter()
 @router.get("/api/search-dates", response_model=DateSearchResponse)
 async def search_dates(
     q: str = Query("", description="検索クエリ (YYYY-MM-DD)"),
-    table: str = Query("bond_data", description="参照テーブル (bond_data or bond_market_amount)")
+    table: str = Query("bond_data", description="参照テーブル (bond_data or ASW_data)")
 ):
     """日付検索API - YYYY-MM-DD形式での日付検索"""
     if len(q) < 4:
@@ -61,14 +61,14 @@ async def search_dates(
 
 @router.get("/api/quick-dates", response_model=QuickDatesResponse)
 async def get_quick_dates(
-    table: str = Query("bond_data", description="参照テーブル (bond_data or bond_market_amount)")
+    table: str = Query("bond_data", description="参照テーブル (bond_data or ASW_data)")
 ):
     """
     クイック選択用の営業日を取得
     """
     try:
         # テーブル名検証
-        if table not in ["bond_data", "bond_market_amount", "ASW_data"]:
+        if table not in ["bond_data", "ASW_data"]:
             table = "bond_data"
 
         # ユニークな日付を効率的に取得するために直接SQLを実行

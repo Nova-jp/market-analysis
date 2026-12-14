@@ -4,8 +4,8 @@ Cloud Scheduler用データ収集API
 スケジュール:
 - 毎日18:00: JSDAデータ収集 (daily-collection)
 - 毎日21:00: 金利スワップデータ収集 (irs-daily-collection) ★NEW
-- 毎月1日 6:00: 入札カレンダー取得 (calendar-refresh)
-- 毎日12:36: 入札結果収集 (auction-collection) ※入札がある日のみ実行
+- 毎月1日 6:00: calendar-refresh（廃止・何もしない）
+- 毎日12:36: auction-collection（国債の発行量 jgb の更新。18:00 の daily-collection でも回る）
 
 セキュリティ:
 - X-CloudScheduler ヘッダーまたは User-Agent で検証
@@ -28,19 +28,6 @@ from core.calculations.pca import PCAService
 
 router = APIRouter()
 logger = logging.getLogger(__name__)
-
-# カレンダーコレクターはグローバルインスタンスでキャッシュを共有
-_calendar_collector = None
-
-
-def get_calendar_collector():
-    """カレンダーコレクターのシングルトン取得"""
-    global _calendar_collector
-    if _calendar_collector is None:
-        from pipeline.fetchers.mof import AuctionCalendarCollector
-        _calendar_collector = AuctionCalendarCollector()
-    return _calendar_collector
-
 
 # スケジューラーサービスのインスタンス
 scheduler_service = SchedulerService()
@@ -228,45 +215,8 @@ async def calendar_refresh(
     logger.info(f"Timestamp: {datetime.now().isoformat()}")
     logger.info("=" * 60)
 
-    try:
-        today = date.today()
-        calendar_collector = get_calendar_collector()
-
-        # キャッシュをクリアして最新を取得
-        calendar_collector.clear_cache()
-        calendar = calendar_collector.fetch_calendar(today.year, today.month, use_cache=False)
-
-        if calendar:
-            auction_count = len(calendar)
-            logger.info(f"Calendar loaded: {today.year}/{today.month} - {auction_count} auctions")
-
-            return {
-                "status": "success",
-                "message": f"Calendar refreshed for {today.year}/{today.month}",
-                "data": {
-                    "year": today.year,
-                    "month": today.month,
-                    "auction_count": auction_count,
-                    "auctions": [
-                        {
-                            "date": str(a["auction_date"]),
-                            "type": a["auction_type"],
-                            "bond_type": a["bond_type"]
-                        }
-                        for a in calendar
-                    ]
-                }
-            }
-        else:
-            return {
-                "status": "warning",
-                "message": f"No calendar data available for {today.year}/{today.month}"
-            }
-
-    except Exception as e:
-        error_msg = f"Calendar refresh error: {str(e)}"
-        logger.error(error_msg, exc_info=True)
-        raise HTTPException(status_code=500, detail=error_msg)
+    # 入札カレンダーは pipeline.jobs.update_jgb が毎回財務省から読むので、ここでは何もしない
+    return {"status": "success", "message": "No-op: auction calendar is read by the jgb update job"}
 
 
 @router.post("/api/scheduler/auction-collection")
@@ -276,10 +226,8 @@ async def auction_data_collection(
     user_agent: Optional[str] = Header(None, alias="User-Agent")
 ):
     """
-    入札結果データ収集エンドポイント
-    Cloud Schedulerから毎日12:36に呼び出される
-
-    カレンダーを確認し、本日入札がある場合のみ収集を実行
+    国債の発行量（jgb スキーマ）の更新エンドポイント
+    Cloud Schedulerから毎日12:36に呼び出される（18:00 の daily-collection でも同じ更新が回る）
     """
     if not verify_cloud_scheduler_request(request, x_cloudscheduler, user_agent):
         raise HTTPException(
@@ -292,44 +240,10 @@ async def auction_data_collection(
     logger.info(f"Timestamp: {datetime.now().isoformat()}")
     logger.info("=" * 60)
 
-    try:
-        today = date.today()
+    from api.services.scheduler import run_jgb_update
 
-        # まずカレンダーで今日入札があるか確認（キャッシュ利用）
-        calendar_collector = get_calendar_collector()
-        today_auctions = calendar_collector.get_auctions_for_date(today)
-
-        if not today_auctions:
-            logger.info(f"No auctions scheduled for today ({today})")
-            return {
-                "status": "success",
-                "message": f"No auctions scheduled for {today}",
-                "data": {
-                    "date": str(today),
-                    "auctions_scheduled": 0,
-                    "auctions_collected": 0
-                }
-            }
-
-        logger.info(f"Today's auctions: {len(today_auctions)}")
-        for a in today_auctions:
-            logger.info(f"  - {a['auction_type']}: {a['description']}")
-
-        # 入札結果収集
-        from pipeline.fetchers.mof import DailyAuctionCollector
-        collector = DailyAuctionCollector()
-        result = collector.collect_for_date(today)
-
-        return {
-            "status": "success",
-            "message": "Auction data collection completed",
-            "data": result
-        }
-
-    except Exception as e:
-        error_msg = f"Auction collection error: {str(e)}"
-        logger.error(error_msg, exc_info=True)
-        raise HTTPException(status_code=500, detail=error_msg)
+    result = await run_in_threadpool(run_jgb_update)
+    return {"status": result["status"], "message": "jgb update completed", "data": result}
 
 
 @router.post("/api/scheduler/irs-daily-collection")

@@ -69,7 +69,7 @@ async def private_endpoint(username: str = Depends(get_current_username)):
 | ASW 算出 | `api/services/asw.py`（scipy CubicSpline 補間） |
 | PCA | `core/calculations/pca.py` |
 | QuantLib 計算 | `core/calculations/bond_math.py`（同期 → `run_in_threadpool` でラップ） |
-| 市中残存額 | `core/calculations/market_amount.py` |
+| 市中残存額 | `pipeline/jgb/market_amount.py`（jgb.market_amount を作る。API は読むだけ） |
 
 ---
 

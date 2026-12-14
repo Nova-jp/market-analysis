@@ -33,9 +33,9 @@
 - **手法**: `scripts/collectors/daily_collector.py` (simple_multi_day_collectorロジック)
 
 #### 2. MOF (財務省入札)
-- **頻度**: 毎日チェック (入札開催日のみデータ取得)
-- **手法**: カレンダーページを確認し、当日分の入札結果があれば取得。
-- **収集クラス**: `data/collectors/mof/bond_auction_web_collector.py`
+- **頻度**: 毎日（夕方ジョブ）
+- **手法**: 財務省の Excel（月1回更新）を正とし、Excel に未掲載の直近分だけ入札結果ページを読む。
+- **実装**: `pipeline/jgb/`（入口 `pipeline/jobs/update_jgb.py`）。スキーマ `jgb`
 
 #### 3. BOJ (日銀保有残高)
 - **頻度**: 毎日チェック (不定期更新)
@@ -54,15 +54,11 @@
 
 ## 🗄️ テーブル構成 (Database Schema)
 
-### bond_market_amount
+### jgb スキーマ（国債の発行量）
 
-- **用途**: 各銘柄・各営業日ごとの市中残存額を保持。
-
-- **主キー**: `(trade_date, bond_code)`
-
-- **計算式**: `累積発行額 (bond_auction.total_amount の合計) - 最新の日銀保有額 (boj_holdings.face_value)`
-
-- **注意点**: `bond_data` テーブルに `market_amount` カラムは存在しない。時系列データが必要な場合はこのテーブルを結合すること。
+- 定義: `core/db/migrations/schema/jgb.sql`
+- 残高を動かす出来事: `jgb.auction`（入札）・`jgb.tap_issue`（流動性供給）・`jgb.shinmado`（新窓販）・`jgb.buyback`（買入消却）。`jgb.supply_event` ビューで1本になる
+- 市中残存額: `jgb.market_amount` = 受渡日までの supply_event の累計 − 日銀保有（基準日が trade_date 以前で最新の公表。載っていない銘柄は 0）
 
 
 
