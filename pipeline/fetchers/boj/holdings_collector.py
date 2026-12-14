@@ -12,7 +12,7 @@ import time
 import zipfile
 import tempfile
 import logging
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 from typing import Optional, List, Dict, Tuple, Any
 from bs4 import BeautifulSoup
 import os
@@ -68,6 +68,8 @@ class BOJHoldingsCollector:
         '5年CT債': '057',  # JSDA・jgb と同じ
         '10年CT債': '058',
     }
+
+    SYNC_WINDOW_DAYS = 30
 
     def __init__(self, delay_seconds: float = 5.0):
         """
@@ -499,24 +501,19 @@ class BOJHoldingsCollector:
         try:
             self.logger.info("--- BOJ Holdings Data Synchronization Started ---")
             
-            # DBの最新日付取得
-            query = "SELECT MAX(data_date) FROM boj_holdings"
-            rows = self.db_manager.execute_query(query)
-            latest_date_db = rows[0][0] if rows and rows[0][0] else None
-            
-            self.logger.info(f"Latest BOJ date in DB: {latest_date_db}")
-
-            # JSTでの現在日時
-            jst = datetime.now().astimezone().tzinfo # 簡易的にシステムローカルまたはUTCを使うが、このクラスはdatetime.now()を使っている
-            # より安全に実装するため、timezoneを意識せずにdatetime.now()を使う（システム時間に依存）
+            # 直近 SYNC_WINDOW_DAYS 日の基準日のうち、DB に無いものだけ取る（10日に1回、基準日の
+            # 2営業日後に公表される。止まっていた日があってもウィンドウ内なら埋まる。既にある日は読み直さない）
             current_date = datetime.now()
-            current_year = current_date.year
-            
-            # チェック対象年: 今年。1月なら去年もチェック
-            years_to_check = [current_year]
-            if current_date.month == 1:
-                years_to_check.append(current_year - 1)
-            
+            window_start = (current_date - timedelta(days=self.SYNC_WINDOW_DAYS)).strftime("%Y-%m-%d")
+            rows = self.db_manager.select_as_dict(
+                "SELECT DISTINCT data_date FROM boj_holdings WHERE data_date >= %s", (window_start,)
+            )
+            have = {str(r["data_date"]) for r in rows or []}
+            self.logger.info(f"BOJ dates in DB since {window_start}: {sorted(have)}")
+
+            # チェック対象年: ウィンドウの始まりの年から今年まで
+            years_to_check = sorted({int(window_start[:4]), current_date.year})
+
             total_new_files = 0
             
             for year in years_to_check:
@@ -528,15 +525,7 @@ class BOJHoldingsCollector:
                     if not file_date:
                         continue
                         
-                    is_new = False
-                    if latest_date_db is None:
-                        is_new = True
-                    else:
-                        # 文字列比較 (YYYY-MM-DD)
-                        if str(file_date) > str(latest_date_db):
-                            is_new = True
-                            
-                    if is_new:
+                    if str(file_date) >= window_start and str(file_date) not in have:
                         new_files.append(link)
                 
                 if new_files:

@@ -1,13 +1,14 @@
-"""国債の発行量（スキーマ jgb）を財務省のデータで更新する。
+"""国債の発行量（スキーマ jgb）の日次更新。
 
-毎日（Cloud Run の夕方ジョブ）:
-  1. 財務省の Excel（入札・TB・流動性供給・新窓販）を取る
-  2. Excel にまだ載っていない直近の入札・流動性供給をページから取る
-     Excel が新しい月に更新された日は、重なる期間のページも取って Excel と突き合わせる
-  3. jgb.* に書き、変わった日以降の市中残存額を作り直し、自己検査を jgb.check_result に残す
+毎日（Cloud Run の夕方ジョブ。日銀保有の取り込みの後）:
+  1. 直近のウィンドウ（入札は14日、新窓販は3か月）のうち、DB にまだ無いものだけ財務省から取る
+     （pipeline.jgb.daily）。発行額が確定するページが全部出るまでは入れない
+  2. 新しい行だけ jgb.* に足す（既にある行は書き換えない）
+  3. 市中残存額を、新しく入ったものが効く日以降だけ作り直す（新しい発行の受渡日・新しい日銀の公表の
+     基準日・新しい営業日のうち最も古い日）。自己検査を jgb.check_result に残す
 
     python -m pipeline.jobs.update_jgb               # 日次更新
-    python -m pipeline.jobs.update_jgb --dry-run --cache .cache/mof   # DB に書かず組み立てだけ
+    python -m pipeline.jobs.update_jgb --dry-run     # DB は読むだけ。取る分を表示する
 """
 
 from __future__ import annotations
@@ -16,19 +17,21 @@ import argparse
 import datetime as dt
 import logging
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 import psycopg2
 
 from pipeline.jgb import checks, market_amount, store
-from pipeline.jgb.collect import Dataset, collect
+from pipeline.jgb.collect import Dataset
+from pipeline.jgb.daily import SHINMADO_MONTHS, WINDOW_DAYS, Have, collect_new
 from pipeline.jgb.mof_client import MofClient
 
 logger = logging.getLogger(__name__)
 
-RECENT_DAYS = 7  # 毎日ページを読み直す日数（第Ⅱ非価格の公表待ちなどを拾う）
-MARKET_AMOUNT_DAYS = 14  # 毎日作り直す市中残存額の日数（日銀保有の公表は基準日の数日後）
+JST = dt.timezone(dt.timedelta(hours=9))
+BOJ_WINDOW_DAYS = 30  # 日銀の公表（10日に1回、基準日の2営業日後）を見直す日数
 
 
 def summarize(ds: Dataset) -> str:
@@ -44,51 +47,54 @@ def summarize(ds: Dataset) -> str:
     return "\n".join(lines)
 
 
-def _db_state(conn) -> dict[str, Any]:
+def _have(conn, today: dt.date) -> Have:
+    """DB に既にあるもの。ウィンドウより広めに読む。"""
+    since = today - dt.timedelta(days=WINDOW_DAYS + 31)
+    months_ago = today - dt.timedelta(days=SHINMADO_MONTHS * 31 + 31)
+    h = Have()
     with conn.cursor() as cur:
+        cur.execute("SELECT bond_code, auction_date FROM jgb.auction WHERE auction_date >= %s", (since,))
+        h.auctions = set(cur.fetchall())
         cur.execute(
-            """
-            SELECT (SELECT max(auction_date) FROM jgb.auction a JOIN jgb.bond b USING (bond_code)
-                     WHERE a.source = 'mof_excel' AND b.kind <> 'TB'),
-                   (SELECT max(r.auction_date) FROM jgb.tap_round r
-                     WHERE EXISTS (SELECT 1 FROM jgb.tap_issue i WHERE i.round = r.round))
-            """
+            "SELECT r.auction_date FROM jgb.tap_round r WHERE r.auction_date >= %s"
+            " AND EXISTS (SELECT 1 FROM jgb.tap_issue i WHERE i.round = r.round)",
+            (since,),
         )
-        excel_last, tap_last = cur.fetchone()
+        h.tap_dates = {d for (d,) in cur.fetchall()}
+        cur.execute(
+            "SELECT DISTINCT b.kind, s.offer_month FROM jgb.shinmado s JOIN jgb.bond b USING (bond_code)"
+            " WHERE s.offer_month >= %s",
+            (months_ago,),
+        )
+        h.shinmado = set(cur.fetchall())
         cur.execute(
             "SELECT a.bond_code, b.kind, a.issue_date FROM jgb.auction a JOIN jgb.bond b USING (bond_code)"
-            " WHERE b.kind IN ('2Y', '5Y', '10Y')"
+            " WHERE b.kind IN ('2Y', '5Y', '10Y') AND a.issue_date >= %s",
+            (months_ago,),
         )
-        known = [{"bond_code": c, "kind": k, "issue_date": d} for c, k, d in cur.fetchall()]
-    return {"excel_last": excel_last, "tap_last": tap_last, "known_auctions": known}
+        h.issues = [{"bond_code": c, "kind": k, "issue_date": d} for c, k, d in cur.fetchall()]
+    return h
 
 
 def run(client: MofClient, connect: Callable[[], Any], today: dt.date | None = None) -> dict[str, Any]:
-    """日次更新。財務省から取る数分の間は DB につながない（Neon は使われない接続を切ることがある）。
+    """日次更新。財務省から取る間は DB につながない（Neon は使われない接続を切ることがある）。
 
     ``connect`` は新しい psycopg2 の接続を返す関数。書き込みは1つのトランザクションで commit する。
     """
-    today = today or dt.date.today()
+    today = today or dt.datetime.now(JST).date()
     conn = connect()
     try:
-        state = _db_state(conn)
+        have = _have(conn, today)
     finally:
         conn.close()
-    tap_since = (state["tap_last"] or today) - dt.timedelta(days=RECENT_DAYS)
-    # まず直近分だけで組み立て、Excel が DB より新しければ重なり期間も取り直す
-    known = state["known_auctions"]
-    ds = collect(client, tap_since=tap_since, html_since=today - dt.timedelta(days=RECENT_DAYS), today=today,
-                 known_auctions=known)
-    if state["excel_last"] and ds.excel_auction_last and ds.excel_auction_last > state["excel_last"]:
-        logger.info("Excel が更新された（%s → %s）。重なり期間のページで突き合わせる",
-                    state["excel_last"], ds.excel_auction_last)
-        ds = collect(client, tap_since=tap_since, html_since=None, today=today, known_auctions=known)
+    ds = collect_new(client, have, today)
     conn = connect()
     try:
-        started = _db_now(conn)
-        written = store.write(conn, ds)
-        since = market_amount.earliest_change(conn, started) or today
-        since = min(since, today - dt.timedelta(days=MARKET_AMOUNT_DAYS))
+        with conn.cursor() as cur:
+            # 12:36 と 18:00 のジョブや手動実行が重なっても、書き込みは1つずつ
+            cur.execute("SELECT pg_advisory_xact_lock(hashtext('jgb.update'))")
+        written, new_from = store.insert_new(conn, ds)
+        since = market_amount.start_date(conn, new_from, today - dt.timedelta(days=BOJ_WINDOW_DAYS))
         n_ma = market_amount.rebuild(conn, since)
         found = checks.run(conn, ds)
         conn.commit()
@@ -100,32 +106,29 @@ def run(client: MofClient, connect: Callable[[], Any], today: dt.date | None = N
     return {"written": written, "market_amount_since": str(since), "market_amount_rows": n_ma, "checks": found}
 
 
-def _db_now(conn) -> dt.datetime:
-    # updated_at は DB の now() で付くので、比べる時刻も DB から取る
-    with conn.cursor() as cur:
-        cur.execute("SELECT now()")
-        return cur.fetchone()[0]
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--dry-run", action="store_true", help="DB に書かず、Excel とページから組み立てて表示する")
+    ap.add_argument("--dry-run", action="store_true", help="DB は読むだけ。取る分を組み立てて表示する")
     ap.add_argument("--cache", type=Path, help="取ったファイルを置くディレクトリ")
     ap.add_argument("--interval", type=float, default=15.0, help="財務省へのアクセス間隔（秒）")
-    ap.add_argument("--tap-since", type=dt.date.fromisoformat, default=dt.date(2025, 10, 1),
-                    help="--dry-run で流動性供給のページを取り始める日")
+    ap.add_argument("--today", type=dt.date.fromisoformat, help="基準日（既定は日本時間の今日）")
     args = ap.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    client = MofClient(args.cache, interval=args.interval)
-    if args.dry_run:
-        print(summarize(collect(client, tap_since=args.tap_since)))
-        return
-
     from core.config import settings
 
-    result = run(client, lambda: psycopg2.connect(settings.database_url))
-    print(result)
+    client = MofClient(args.cache, interval=args.interval)
+    connect = lambda: psycopg2.connect(settings.database_url)
+    today = args.today or dt.datetime.now(JST).date()
+    if args.dry_run:
+        conn = connect()
+        try:
+            have = _have(conn, today)
+        finally:
+            conn.close()
+        print(summarize(collect_new(client, have, today)))
+        return
+    print(run(client, connect, today))
 
 
 if __name__ == "__main__":

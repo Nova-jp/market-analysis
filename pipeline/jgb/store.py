@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import logging
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Any, Iterable
+from typing import Any
 
 from psycopg2.extensions import connection
 from psycopg2.extras import execute_values
@@ -104,6 +106,34 @@ def write(conn: connection, ds: Dataset) -> dict[str, int]:
             """
         )
     return n
+
+
+def insert_new(conn: connection, ds: Dataset) -> tuple[dict[str, int], dt.date | None]:
+    """日次更新: 新しい行だけ足す（既にある行は書き換えない）。
+
+    件数と、足した発行の受渡日のうち最も古い日（市中残存額を作り直す起点）を返す。
+    """
+    n: dict[str, int] = {}
+    settle: list[dt.date] = []
+    n["bond"] = _insert(conn, "jgb.bond", ds.bonds(), BOND_COLS, ["bond_code"])
+    n["auction"] = _insert(conn, "jgb.auction", ds.auctions, AUCTION_COLS, ["bond_code", "auction_date"])
+    n["tap_round"] = _insert(conn, "jgb.tap_round", ds.tap_rounds, TAP_ROUND_COLS, ["round"])
+    n["tap_issue"] = _insert(conn, "jgb.tap_issue", ds.tap_issues, TAP_ISSUE_COLS, ["round", "bond_code"])
+    n["shinmado"] = _insert(conn, "jgb.shinmado", ds.shinmado, SHINMADO_COLS, ["bond_code", "offer_month"])
+    rounds = {r["round"]: r["issue_date"] for r in ds.tap_rounds}
+    settle = [r["issue_date"] for r in ds.auctions] + [rounds[r["round"]] for r in ds.tap_issues if r["round"] in rounds]
+    settle += [r["issue_date"] for r in ds.shinmado]
+    return n, (min(settle) if settle and any(n.values()) else None)
+
+
+def _insert(conn: connection, table: str, rows: Iterable[Row], cols: list[str], key: list[str]) -> int:
+    rows = list(rows)
+    if not rows:
+        return 0
+    sql = f"INSERT INTO {table} ({', '.join(cols)}) VALUES %s ON CONFLICT ({', '.join(key)}) DO NOTHING"
+    with conn.cursor() as cur:
+        execute_values(cur, sql, [tuple(r.get(c) for c in cols) for r in rows], page_size=1000)
+        return cur.rowcount
 
 
 def latest_auction_date(conn: connection) -> Any:

@@ -50,7 +50,7 @@ class SchedulerService:
     def __init__(self):
         self.processor = BondDataProcessor()
         self.db_manager = DatabaseManager()
-        self.boj_collector = BOJHoldingsCollector(delay_seconds=2.0)
+        self.boj_collector = BOJHoldingsCollector(delay_seconds=15.0)  # 日銀サイトは15秒以上空ける
         self.jsda_volume_service = JSDAVolumeService()
         self.date_validation_warning = None  # 日付検証の警告メッセージ
 

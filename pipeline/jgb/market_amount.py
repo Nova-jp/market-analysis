@@ -54,17 +54,25 @@ def rebuild(conn: connection, since: dt.date) -> int:
         return cur.rowcount
 
 
-def earliest_change(conn: connection, updated_since: dt.datetime) -> dt.date | None:
-    """``updated_since`` 以降に書き換えた入札・流動性供給のうち、最も古い受渡日。"""
+def start_date(conn: connection, new_supply_from: dt.date | None, window_start: dt.date) -> dt.date:
+    """日次更新で市中残存額を作り直す起点。次のうち最も古い日:
+
+    - 新しく足した発行（入札・流動性供給・新窓販）の受渡日
+    - 使っている日銀の基準日が、今の最新の基準日と違う日（新しい公表が入った日。ウィンドウ内で探す）
+    - 市中残存額の最終日の翌日（新しい営業日）
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
-            SELECT min(d) FROM (
-                SELECT min(issue_date) AS d FROM jgb.auction WHERE updated_at >= %(t)s
-                UNION ALL
-                SELECT min(issue_date) FROM jgb.tap_round WHERE updated_at >= %(t)s
-            ) x
+            SELECT (SELECT max(trade_date) + 1 FROM jgb.market_amount),
+                   (SELECT min(m.trade_date)
+                      FROM (SELECT trade_date, max(boj_date) AS used FROM jgb.market_amount
+                             WHERE trade_date >= %(w)s AND boj_date IS NOT NULL GROUP BY 1) m
+                     WHERE m.used IS DISTINCT FROM
+                           (SELECT max(data_date) FROM public.boj_holdings WHERE data_date <= m.trade_date))
             """,
-            {"t": updated_since},
+            {"w": window_start},
         )
-        return cur.fetchone()[0]
+        next_day, boj_changed = cur.fetchone()
+    cands = [d for d in (new_supply_from, boj_changed, next_day) if d is not None]
+    return min(cands) if cands else window_start

@@ -109,9 +109,17 @@ def run(conn: connection, ds: Dataset | None = None) -> dict[str, int]:
         ]
     if rows:
         with conn.cursor() as cur:
+            # 前回までに同じ内容（検査名・銘柄・参照）を記録していれば足さない（既知の項目が毎日増えないように）
             execute_values(
                 cur,
-                "INSERT INTO jgb.check_result (check_name, bond_code, ref, ours, theirs, note) VALUES %s",
+                """
+                INSERT INTO jgb.check_result (check_name, bond_code, ref, ours, theirs, note)
+                SELECT v.c, v.b, v.r, v.o::numeric, v.t::numeric, v.n
+                  FROM (VALUES %s) AS v(c, b, r, o, t, n)
+                 WHERE NOT EXISTS (SELECT 1 FROM jgb.check_result x
+                                    WHERE x.check_name = v.c AND x.bond_code IS NOT DISTINCT FROM v.b
+                                      AND x.ref IS NOT DISTINCT FROM v.r)
+                """,
                 rows,
             )
     for name, n in counts.items():

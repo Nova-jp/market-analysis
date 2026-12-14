@@ -1,4 +1,6 @@
-"""財務省の Excel とページから、jgb スキーマに入れるデータを組み立てる。
+"""財務省の Excel とページから、jgb スキーマに入れる全期間のデータを組み立てる（作り直し・移行用）。
+
+日次更新は pipeline.jgb.daily（直近のウィンドウで DB に無いものだけ）。
 
 方針:
 - Excel（月1回更新）が正。Excel にまだ載っていない最近の入札・流動性供給はページから取る。
@@ -16,7 +18,14 @@ from typing import Any
 
 from pipeline.jgb import excel, html
 from pipeline.jgb.codes import bond_code
-from pipeline.jgb.mof_client import JGB_XLS, SHINMADO_XLS, TAP_XLS, TB_XLS, BASE_URL, MofClient
+from pipeline.jgb.mof_client import (
+    BASE_URL,
+    JGB_XLS,
+    SHINMADO_XLS,
+    TAP_XLS,
+    TB_XLS,
+    MofClient,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -99,7 +108,6 @@ def collect(
     tap_since: dt.date,
     html_since: dt.date | None = None,
     today: dt.date | None = None,
-    known_auctions: list[Row] | None = None,
 ) -> Dataset:
     """財務省からデータを組み立てる。
 
@@ -157,8 +165,7 @@ def collect(
                 ds.problems.append(f"{e['date']} {e['category']} {e.get('kind')} {e.get('series')}: {exc}")
 
     ds.excel_auction_last = excel_auction_last
-    # 新窓販の割り当てには DB にある入札も使う（直近の入札は Excel に無く、日次ではページも7日分しか読まない）
-    ds.shinmado, p = assign_shinmado(shin_rows, ds.auctions + (known_auctions or []))
+    ds.shinmado, p = assign_shinmado(shin_rows, ds.auctions)
     ds.problems += p
     return ds
 

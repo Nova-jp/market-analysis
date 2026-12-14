@@ -241,6 +241,6 @@ def parse_tap_result(html: str) -> Row:
         "offered_amount": _after(tok, "応募額", parse=parse_oku),
         "allocated_amount": _after(tok, "募入決定額", parse=parse_oku),
         "max_spread": _after(tok, "募入最大利回格差", parse=parse_pct),
-        "allotment_ratio": _after(tok, "おける案分比率", parse=parse_pct),
+        "allotment_ratio": _after(tok, "募入最大利回格差に係る案分比率", parse=parse_pct),
         "average_spread": _after(tok, "募入平均利回格差", parse=parse_pct),
     }

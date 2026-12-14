@@ -53,7 +53,10 @@ class XxxCollector:
 ## 財務省サーバー保護
 
 - `pipeline/jgb/mof_client.py` の `MofClient` を必ず通す（アクセス間隔 15 秒以上、手元での一括取得は 30 秒）
-- 財務省の Excel が正。ページは Excel に未掲載の直近分と、Excel 更新時の突き合わせ（45日分）だけ読む
+- 日次（`pipeline/jgb/daily.py`）は、直近14日の入札・TB・流動性供給のうち DB に無い回の結果ページだけ読む。
+  発行額が確定するページ（第Ⅱ非価格を含む）が全部出るまで入れない。既にある行は読み直さない・書き換えない
+- 新窓販は財務省 Excel（月1回更新）から、直近3か月で DB に無い募集月だけ足す
+- 全期間の作り直し（`pipeline/jgb/collect.py`・`scripts/maintenance/migrate_jgb.py`）は財務省 Excel が正
 
 ## 🚨 JSDA サーバー保護（詳細は scripts/CLAUDE.md）
 
@@ -69,7 +72,7 @@ class XxxCollector:
 |--------|----------|---------------|
 | JSDA | 国債店頭売買高・利回りデータ | 毎日 17:30〜18:30 |
 | JSCC/JPX | IRS（金利スワップ）データ | 毎日 21:00 頃 |
-| MOF | 入札・流動性供給・新窓販（Excel は月1回、Excel 未掲載分は入札結果ページ） | 毎日（夕方ジョブ） |
+| MOF | 入札・流動性供給（結果ページ）・新窓販（Excel） | 毎日（夕方ジョブ。直近14日で DB に無い回だけ） |
 | BOJ | 国債保有状況 | 月次 |
 | Yahoo Finance | 株価・為替（USD/JPY 等） | 日次 |
 | FRED | 米国経済統計（FFR 等） | 日次 |
