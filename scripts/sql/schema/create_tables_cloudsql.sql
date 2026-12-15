@@ -7,7 +7,6 @@
 DROP TABLE IF EXISTS bond_data CASCADE;
 DROP TABLE IF EXISTS boj_holdings CASCADE;
 DROP TABLE IF EXISTS irs_data CASCADE;
-DROP TABLE IF EXISTS bond_auction CASCADE;
 
 -- =====================================================
 -- 1. bond_data テーブル（JSDA国債データ）
@@ -134,44 +133,10 @@ CREATE INDEX idx_irs_date_product ON irs_data(trade_date DESC, product_type);
 COMMENT ON TABLE irs_data IS '金利スワップ清算値段（JPX日次データ）';
 
 -- =====================================================
--- 4. bond_auction テーブル（国債入札結果）
--- =====================================================
-CREATE TABLE bond_auction (
-    bond_code VARCHAR(9) NOT NULL,
-    auction_date DATE NOT NULL,
-    issue_number INTEGER NOT NULL,
-    issue_date DATE NOT NULL,
-    maturity_date DATE NOT NULL,
-    coupon_rate NUMERIC(6, 4),
-    planned_amount INTEGER,
-    offered_amount INTEGER,
-    allocated_amount NUMERIC(10, 2),
-    average_price NUMERIC(8, 4),
-    average_yield NUMERIC(8, 6),
-    lowest_price NUMERIC(8, 4),
-    highest_yield NUMERIC(8, 6),
-    fixed_rate_or_noncompetitive NUMERIC(10, 2),
-    type1_noncompetitive NUMERIC(10, 2),
-    type2_noncompetitive NUMERIC(10, 2),
-    data_source VARCHAR(100) DEFAULT 'MOF_JGB_Historical_Data',
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    PRIMARY KEY (bond_code, auction_date)
-);
-
-CREATE INDEX idx_bond_auction_bond_code ON bond_auction(bond_code);
-CREATE INDEX idx_bond_auction_date ON bond_auction(auction_date);
-CREATE INDEX idx_bond_auction_issue_number ON bond_auction(issue_number);
-CREATE INDEX idx_bond_auction_maturity_date ON bond_auction(maturity_date);
-CREATE INDEX idx_bond_auction_code_date ON bond_auction(bond_code, auction_date);
-
-COMMENT ON TABLE bond_auction IS '国債入札結果データ（財務省ヒストリカルデータ）';
-
--- =====================================================
 -- 完了メッセージ
 -- =====================================================
 DO $$
 BEGIN
     RAISE NOTICE 'Cloud SQL用テーブル作成完了';
-    RAISE NOTICE '作成テーブル: bond_data, boj_holdings, irs_data, bond_auction';
+    RAISE NOTICE '作成テーブル: bond_data, boj_holdings, irs_data（国債の発行量は jgb.sql）';
 END $$;

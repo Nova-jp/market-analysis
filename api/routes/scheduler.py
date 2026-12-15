@@ -4,8 +4,7 @@ Cloud Scheduler用データ収集API
 スケジュール:
 - 毎日18:00: JSDAデータ収集 (daily-collection)
 - 毎日21:00: 金利スワップデータ収集 (irs-daily-collection) ★NEW
-- 毎月1日 6:00: calendar-refresh（廃止・何もしない）
-- 毎日12:36: auction-collection（国債の発行量 jgb の更新。18:00 の daily-collection でも回る）
+  （daily-collection の中で日銀保有の取り込みと国債の発行量 jgb の更新も回る）
 
 セキュリティ:
 - X-CloudScheduler ヘッダーまたは User-Agent で検証
@@ -190,60 +189,6 @@ async def scheduler_status():
     except Exception as e:
         logger.error(f"Status check error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/api/scheduler/calendar-refresh")
-async def calendar_refresh(
-    request: Request,
-    x_cloudscheduler: Optional[str] = Header(None, alias="X-CloudScheduler"),
-    user_agent: Optional[str] = Header(None, alias="User-Agent")
-):
-    """
-    入札カレンダー更新エンドポイント
-    Cloud Schedulerから毎月1日 6:00に呼び出される
-
-    当月のカレンダーをキャッシュに読み込む
-    """
-    if not verify_cloud_scheduler_request(request, x_cloudscheduler, user_agent):
-        raise HTTPException(
-            status_code=403,
-            detail="This endpoint is only accessible by Cloud Scheduler"
-        )
-
-    logger.info("=" * 60)
-    logger.info("Calendar refresh triggered by Cloud Scheduler")
-    logger.info(f"Timestamp: {datetime.now().isoformat()}")
-    logger.info("=" * 60)
-
-    # 入札カレンダーは pipeline.jobs.update_jgb が毎回財務省から読むので、ここでは何もしない
-    return {"status": "success", "message": "No-op: auction calendar is read by the jgb update job"}
-
-
-@router.post("/api/scheduler/auction-collection")
-async def auction_data_collection(
-    request: Request,
-    x_cloudscheduler: Optional[str] = Header(None, alias="X-CloudScheduler"),
-    user_agent: Optional[str] = Header(None, alias="User-Agent")
-):
-    """
-    国債の発行量（jgb スキーマ）の更新エンドポイント
-    Cloud Schedulerから毎日12:36に呼び出される（18:00 の daily-collection でも同じ更新が回る）
-    """
-    if not verify_cloud_scheduler_request(request, x_cloudscheduler, user_agent):
-        raise HTTPException(
-            status_code=403,
-            detail="This endpoint is only accessible by Cloud Scheduler"
-        )
-
-    logger.info("=" * 60)
-    logger.info("Auction data collection triggered by Cloud Scheduler")
-    logger.info(f"Timestamp: {datetime.now().isoformat()}")
-    logger.info("=" * 60)
-
-    from api.services.scheduler import run_jgb_update
-
-    result = await run_in_threadpool(run_jgb_update)
-    return {"status": result["status"], "message": "jgb update completed", "data": result}
 
 
 @router.post("/api/scheduler/irs-daily-collection")

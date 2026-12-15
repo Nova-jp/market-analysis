@@ -67,19 +67,13 @@ create_job() {
 create_job "daily-macro-collection" "10 7 * * *" "/api/scheduler/macro-daily-collection" "Daily Macro Economic Data (Stock/FX/Yields) collection"
 
 # Daily Data Collection (JSDA) - 18:00
-create_job "daily-bond-collection" "0 18 * * *" "/api/scheduler/daily-collection" "Daily JSDA bond market data collection"
+create_job "daily-data-collection" "0 18 * * *" "/api/scheduler/daily-collection" "Daily JSDA / BOJ holdings / JGB issuance (jgb) collection"
 
 # IRS Data Collection - 21:00
-create_job "daily-irs-collection" "0 21 * * *" "/api/scheduler/irs-daily-collection" "Daily IRS (Swap) data collection"
+create_job "irs-daily-collection" "0 21 * * *" "/api/scheduler/irs-daily-collection" "Daily IRS (Swap) data collection"
 
 # ASW Calculation - 21:30 (After IRS data is ready)
 create_job "daily-asw-calculation" "30 21 * * *" "/api/scheduler/asw-daily-calculation" "Daily Asset Swap Spread calculation"
-
-# Auction Data Collection - 12:36 (Weekdays)
-create_job "daily-auction-collection" "36 12 * * 1-5" "/api/scheduler/auction-collection" "Daily MOF auction result collection"
-
-# Calendar Refresh - 06:00 on 1st of month
-create_job "monthly-calendar-refresh" "0 6 1 * *" "/api/scheduler/calendar-refresh" "Monthly MOF auction calendar refresh"
 
 # International Transactions Collection (Polling every Thursday)
 # MOF usually updates around 08:50. We poll multiple times to ensure data is captured.
